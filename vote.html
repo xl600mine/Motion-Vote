@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motion Vote</title>
+<style>
+:root{--teal:#165c7d;--ink:#18202b;--muted:#667085;--line:#dfe3ea}
+*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:var(--ink);font-family:"Segoe UI",Arial,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:18px 16px 40px}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--teal);text-transform:uppercase}
+h1{margin:4px 0 14px;font-size:24px;color:var(--teal)}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.mtitle{font-size:20px;font-weight:800;margin:0 0 4px}.mdesc{color:var(--muted);font-size:15px;white-space:pre-wrap}
+.pill{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.06em;padding:3px 10px;border-radius:999px;margin-bottom:10px}
+.pill.open{background:#e9f8f0;color:#157a4b;border:1px solid #1f9d63}.pill.closed{background:#fdf0ef;color:#b42318;border:1px solid #d64545}.pill.wait{background:#eef0f3;color:#475467;border:1px solid #d7dce3}
+label{display:block;font-weight:700;font-size:14px;margin:12px 0 5px}
+input,select{width:100%;font-size:17px;padding:11px 12px;border:1px solid #c7ced8;border-radius:10px;font-family:inherit;background:#fff}
+input:focus,select:focus{outline:2px solid rgba(22,92,125,.35);border-color:var(--teal)}
+.who{font-size:14px;margin-top:6px;min-height:20px}.who.ok{color:#157a4b;font-weight:700}.who.bad{color:#b42318}
+.hint{font-size:12.5px;color:var(--muted);margin-top:4px}
+.btns{display:grid;gap:10px;margin-top:16px}
+.vb{font-size:20px;font-weight:800;padding:16px;border-radius:12px;border:2px solid;cursor:pointer;background:#fff;font-family:inherit}
+.vb.for{border-color:#1f9d63;color:#157a4b}.vb.against{border-color:#d64545;color:#b42318}.vb.abstain{border-color:#c28a00;color:#8a6100}
+.vb:disabled{opacity:.4;cursor:not-allowed}.vb:active:not(:disabled){transform:scale(.98)}
+.done{display:none;border-left:6px solid #1f9d63;background:#e9f8f0}.done.show{display:block}.done b{font-size:18px}
+.err{display:none;color:#b42318;font-weight:700;margin-top:12px}.err.show{display:block}
+</style></head><body><div class="wrap">
+<div class="eyebrow">CSA Standards · Technical Committee</div><h1>Motion Vote</h1>
+<div class="card"><span class="pill wait" id="pill">CONNECTING…</span><p class="mtitle" id="mtitle">Waiting for the motion…</p><div class="mdesc" id="mdesc"></div></div>
+<div class="card" id="form">
+<label for="vid">Your voting ID (your last name, as shown on the screen)</label>
+<input id="vid" autocomplete="off" autocapitalize="words" placeholder="e.g. Smith"><div class="who" id="who"></div>
+<label for="prox">Voting on behalf of another member? (optional)</label>
+<select id="prox"><option value="">No, I am voting for myself</option></select>
+<div class="hint">Choose a member only if you are their alternate or proxy.</div>
+<div class="btns"><button class="vb for" data-v="for" disabled>FOR</button><button class="vb against" data-v="against" disabled>AGAINST</button><button class="vb abstain" data-v="abstain" id="abBtn" style="display:none" disabled>ABSTAIN</button></div>
+<div class="err" id="err"></div></div>
+<div class="card done" id="done"><b id="doneT">Vote recorded</b><div id="doneS" class="hint"></div></div>
+</div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getFirestore, doc, onSnapshot, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+const firebaseConfig = {
+  apiKey: "AIzaSyBLJT9QT-DJlpKlSeUHAN5XNifTkSKBELU",
+  authDomain: "motion-vote.firebaseapp.com",
+  projectId: "motion-vote",
+  storageBucket: "motion-vote.firebasestorage.app",
+  messagingSenderId: "415023349927",
+  appId: "1:415023349927:web:0c8b9856ddfa1793f39b82"
+};
+const db=getFirestore(initializeApp(firebaseConfig));
+const $=id=>document.getElementById(id);
+const key=s=>String(s||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+let meta=null,roster=[],busy=false;
+const full=m=>m.first+' '+m.last;
+function me(){const k=key($('vid').value);return k?roster.find(m=>m.key===k):null;}
+function refresh(){
+  const open=!!(meta&&meta.open&&meta.motionId);
+  const p=$('pill');p.className='pill '+(!meta?'wait':open?'open':'closed');p.textContent=!meta?'WAITING':open?'VOTING OPEN':'VOTING CLOSED';
+  $('mtitle').textContent=meta&&meta.title?meta.title:(meta?'No motion is open':'Waiting for the motion…');
+  $('mdesc').textContent=meta&&meta.description?meta.description:'';
+  $('abBtn').style.display=meta&&meta.abstainOn?'':'none';
+  const who=$('who'),m=me(),typed=$('vid').value.trim();
+  if(m){who.className='who ok';who.textContent='Voting as: '+full(m);}else if(typed){who.className='who bad';who.textContent='ID not found. Use your last name as shown on the screen.';}else{who.className='who';who.textContent='';}
+  document.querySelectorAll('.vb').forEach(b=>b.disabled=!(open&&m&&!busy));
+}
+onSnapshot(doc(db,'meta','current'),s=>{meta=s.exists()?s.data():{};refresh();},e=>{$('pill').className='pill closed';$('pill').textContent='CANNOT CONNECT';});
+onSnapshot(doc(db,'roster','list'),s=>{
+  roster=s.exists()?(s.data().members||[]):[];
+  const sel=$('prox'),cur=sel.value;sel.length=1;
+  roster.slice().sort((a,b)=>a.last.localeCompare(b.last)).forEach(m=>{const o=document.createElement('option');o.value=m.key;o.textContent=m.last+', '+m.first;sel.appendChild(o);});
+  sel.value=cur;refresh();
+});
+$('vid').value=localStorage.getItem('mv_id')||'';
+$('vid').addEventListener('input',()=>{$('done').classList.remove('show');refresh();});
+document.querySelectorAll('.vb').forEach(b=>b.addEventListener('click',async()=>{
+  const m=me();if(!m||!meta||!meta.open)return;
+  const v=b.dataset.v,target=$('prox').value||m.key,tm=roster.find(x=>x.key===target);
+  busy=true;refresh();$('err').classList.remove('show');
+  try{
+    await setDoc(doc(db,'votes',meta.motionId+'_'+target),{motionId:meta.motionId,target:target,voter:m.key,vote:v,ts:serverTimestamp()});
+    localStorage.setItem('mv_id',$('vid').value.trim());
+    $('doneT').textContent='Vote recorded: '+v.toUpperCase();
+    $('doneS').textContent=(target===m.key?'For ':'On behalf of ')+full(tm)+'. You can change your vote until voting closes.';
+    $('done').classList.add('show');$('done').scrollIntoView({behavior:'smooth'});
+  }catch(e){
+    const er=$('err');er.textContent=(e&&e.code==='permission-denied')?'The vote was not accepted. Voting may have just closed, or the ID is not on the roster.':'Could not send the vote. Check your connection and try again.';er.classList.add('show');
+  }
+  busy=false;refresh();
+}));
+refresh();
+</script></body></html>
